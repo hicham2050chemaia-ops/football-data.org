@@ -1,8 +1,12 @@
+
 name: Build NEXORA AI APK from zip
 
 on:
-  push:
   workflow_dispatch:
+  push:
+    paths:
+      - '*.zip'
+      - '.github/workflows/build-from-zip.yml'
 
 jobs:
   build:
@@ -13,43 +17,55 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Find and unzip project
+        shell: bash
         run: |
-          set -e
-          ZIP=$(find . -type f -iname "NEXORA-AI-Android-Source-patched-v2.zip" -print -quit)
+          set -euo pipefail
+
+          ZIP=$(find "$GITHUB_WORKSPACE" -type f \
+            -iname "NEXORA-AI-Android-Source-patched-v2.zip" \
+            -print -quit)
 
           if [ -z "$ZIP" ]; then
             echo "ERROR: ZIP file not found!"
-            echo "Available ZIP files:"
-            find . -type f -iname "*.zip"
+            find "$GITHUB_WORKSPACE" -type f -iname "*.zip"
             exit 1
           fi
 
           echo "Found ZIP: $ZIP"
-          mkdir -p proj
-          unzip -q "$ZIP" -d proj
+
+          mkdir -p "$GITHUB_WORKSPACE/proj"
+          unzip -q "$ZIP" -d "$GITHUB_WORKSPACE/proj"
 
           echo "Searching for Gradle project root..."
-          SETTINGS=$(find "$GITHUB_WORKSPACE/proj" -type f \\( -name settings.gradle -o -name settings.gradle.kts \\) -print -quit)
+
+          SETTINGS=$(find "$GITHUB_WORKSPACE/proj" \
+            -type f -name "settings.gradle" -print -quit)
 
           if [ -z "$SETTINGS" ]; then
-            echo "ERROR: settings.gradle not found in extracted archive."
-            echo "Extracted files:"
-            find "$GITHUB_WORKSPACE/proj" -maxdepth 5 -type f | head -100
+            SETTINGS=$(find "$GITHUB_WORKSPACE/proj" \
+              -type f -name "settings.gradle.kts" -print -quit)
+          fi
+
+          if [ -z "$SETTINGS" ]; then
+            echo "ERROR: Gradle settings file not found!"
+            find "$GITHUB_WORKSPACE/proj" -maxdepth 6 -type f
             exit 1
           fi
 
           PROJECT_DIR=$(dirname "$SETTINGS")
-          echo "Gradle project root: $PROJECT_DIR"
 
-          if [ ! -f "$PROJECT_DIR/app/build.gradle" ] && [ ! -f "$PROJECT_DIR/app/build.gradle.kts" ]; then
-            echo "ERROR: app/build.gradle not found under $PROJECT_DIR"
-            find "$PROJECT_DIR" -maxdepth 5 -type f | head -100
+          echo "Project directory: $PROJECT_DIR"
+
+          if [ ! -f "$PROJECT_DIR/app/build.gradle" ] && \
+             [ ! -f "$PROJECT_DIR/app/build.gradle.kts" ]; then
+            echo "ERROR: App Gradle file not found!"
+            find "$PROJECT_DIR" -maxdepth 4 -type f
             exit 1
           fi
 
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-          echo "Gradle files found:"
-          ls -la "$PROJECT_DIR"
+
+          echo "Gradle project detected successfully."
 
       - name: Setup Java
         uses: actions/setup-java@v4
@@ -57,23 +73,38 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Accept Android SDK licenses
-        run: |
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true
-
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
       - name: Build APK
+        shell: bash
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
+          set -e
           gradle assembleDebug --stacktrace
+
+      - name: Verify APK
+        shell: bash
+        run: |
+          set -e
+
+          APK=$(find "$PROJECT_DIR" -type f \
+            -path "*/build/outputs/apk/debug/*.apk" \
+            -print -quit)
+
+          if [ -z "$APK" ]; then
+            echo "ERROR: APK was not generated!"
+            exit 1
+          fi
+
+          echo "APK generated successfully:"
+          ls -lh "$APK"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: NEXORA-AI-debug
-          path: proj/**/build/outputs/apk/debug/*.apk
+          name: NEXORA-AI-APK
+          path: ${{ env.PROJECT_DIR }}/**/build/outputs/apk/debug/*.apk
           if-no-files-found: error
