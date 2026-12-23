@@ -1,42 +1,38 @@
 
-name: Build NEXORA AI APK from zip
+name: Build NEXORA AI APK
 
 on:
   workflow_dispatch:
   push:
     paths:
-      - '*.zip'
+      - 'NEXORA-AI-Android-Source-patched-v2.zip'
       - '.github/workflows/build-from-zip.yml'
+
+permissions:
+  contents: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout repository
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Find and unzip project
+      - name: Extract Android project
         shell: bash
         run: |
           set -euo pipefail
 
-          ZIP=$(find "$GITHUB_WORKSPACE" -type f \
-            -iname "NEXORA-AI-Android-Source-patched-v2.zip" \
-            -print -quit)
+          ZIP="$GITHUB_WORKSPACE/NEXORA-AI-Android-Source-patched-v2.zip"
 
-          if [ -z "$ZIP" ]; then
-            echo "ERROR: ZIP file not found!"
-            find "$GITHUB_WORKSPACE" -type f -iname "*.zip"
+          if [ ! -f "$ZIP" ]; then
+            echo "ZIP not found"
             exit 1
           fi
 
-          echo "Found ZIP: $ZIP"
-
           mkdir -p "$GITHUB_WORKSPACE/proj"
-          unzip -q "$ZIP" -d "$GITHUB_WORKSPACE/proj"
-
-          echo "Searching for Gradle project root..."
+          unzip -q -o "$ZIP" -d "$GITHUB_WORKSPACE/proj"
 
           SETTINGS=$(find "$GITHUB_WORKSPACE/proj" \
             -type f -name "settings.gradle" -print -quit)
@@ -47,31 +43,32 @@ jobs:
           fi
 
           if [ -z "$SETTINGS" ]; then
-            echo "ERROR: Gradle settings file not found!"
-            find "$GITHUB_WORKSPACE/proj" -maxdepth 6 -type f
+            echo "Gradle settings not found"
             exit 1
           fi
 
           PROJECT_DIR=$(dirname "$SETTINGS")
 
-          echo "Project directory: $PROJECT_DIR"
-
           if [ ! -f "$PROJECT_DIR/app/build.gradle" ] && \
              [ ! -f "$PROJECT_DIR/app/build.gradle.kts" ]; then
-            echo "ERROR: App Gradle file not found!"
-            find "$PROJECT_DIR" -maxdepth 4 -type f
+            echo "App Gradle file not found"
             exit 1
           fi
 
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-
-          echo "Gradle project detected successfully."
 
       - name: Setup Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
+
+      - name: Accept Android licenses
+        shell: bash
+        run: |
+          if [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true
+          fi
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -82,29 +79,28 @@ jobs:
         shell: bash
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
-          set -e
-          gradle assembleDebug --stacktrace
+          set -euo pipefail
+          gradle --no-daemon assembleDebug --stacktrace
 
       - name: Verify APK
         shell: bash
         run: |
-          set -e
+          set -euo pipefail
 
           APK=$(find "$PROJECT_DIR" -type f \
-            -path "*/build/outputs/apk/debug/*.apk" \
+            -path '*/build/outputs/apk/debug/*.apk' \
             -print -quit)
 
           if [ -z "$APK" ]; then
-            echo "ERROR: APK was not generated!"
+            echo "APK not generated"
             exit 1
           fi
 
-          echo "APK generated successfully:"
           ls -lh "$APK"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: NEXORA-AI-APK
-          path: ${{ env.PROJECT_DIR }}/**/build/outputs/apk/debug/*.apk
+          name: NEXORA-AI-debug-APK
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
