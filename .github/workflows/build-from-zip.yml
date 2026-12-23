@@ -1,4 +1,3 @@
-
 name: Build NEXORA AI APK from zip
 
 on:
@@ -15,9 +14,8 @@ jobs:
 
       - name: Find and unzip project
         run: |
-          mkdir -p proj
-
-          ZIP=$(find . -type f -iname "NEXORA-AI-Android-Source-patched-v2.zip" | head -n 1)
+          set -e
+          ZIP=$(find . -type f -iname "NEXORA-AI-Android-Source-patched-v2.zip" -print -quit)
 
           if [ -z "$ZIP" ]; then
             echo "ERROR: ZIP file not found!"
@@ -27,10 +25,31 @@ jobs:
           fi
 
           echo "Found ZIP: $ZIP"
+          mkdir -p proj
           unzip -q "$ZIP" -d proj
 
-          echo "Extracted project files:"
-          ls -la proj
+          echo "Searching for Gradle project root..."
+          SETTINGS=$(find "$GITHUB_WORKSPACE/proj" -type f \\( -name settings.gradle -o -name settings.gradle.kts \\) -print -quit)
+
+          if [ -z "$SETTINGS" ]; then
+            echo "ERROR: settings.gradle not found in extracted archive."
+            echo "Extracted files:"
+            find "$GITHUB_WORKSPACE/proj" -maxdepth 5 -type f | head -100
+            exit 1
+          fi
+
+          PROJECT_DIR=$(dirname "$SETTINGS")
+          echo "Gradle project root: $PROJECT_DIR"
+
+          if [ ! -f "$PROJECT_DIR/app/build.gradle" ] && [ ! -f "$PROJECT_DIR/app/build.gradle.kts" ]; then
+            echo "ERROR: app/build.gradle not found under $PROJECT_DIR"
+            find "$PROJECT_DIR" -maxdepth 5 -type f | head -100
+            exit 1
+          fi
+
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "Gradle files found:"
+          ls -la "$PROJECT_DIR"
 
       - name: Setup Java
         uses: actions/setup-java@v4
@@ -48,7 +67,7 @@ jobs:
           gradle-version: '8.9'
 
       - name: Build APK
-        working-directory: proj
+        working-directory: ${{ env.PROJECT_DIR }}
         run: |
           gradle assembleDebug --stacktrace
 
