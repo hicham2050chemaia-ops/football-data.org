@@ -1,30 +1,59 @@
+
 name: Build NEXORA AI APK from zip
+
 on:
   push:
   workflow_dispatch:
+
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
-      - uses: actions/checkout@v4
-      - name: Unzip project
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Find and unzip project
         run: |
           mkdir -p proj
-          unzip -q NEXORA-AI-Android-Source-patched.zip -d proj
-          ls proj
-      - uses: actions/setup-java@v4
-        with: { distribution: temurin, java-version: '17' }
+
+          ZIP=$(find . -type f -iname "NEXORA-AI-Android-Source-patched.zip" | head -n 1)
+
+          if [ -z "$ZIP" ]; then
+            echo "ERROR: ZIP file not found!"
+            echo "Files available in repository:"
+            find . -maxdepth 3 -type f
+            exit 1
+          fi
+
+          echo "Found: $ZIP"
+          unzip -q "$ZIP" -d proj
+
+          echo "Project files:"
+          ls -la proj
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
       - name: Accept Android SDK licenses
         run: |
-          set +o pipefail
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
-          exit 0
-      - uses: gradle/actions/setup-gradle@v4
-        with: { gradle-version: '8.9' }
-      - name: Build
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Build APK
         working-directory: proj
         run: gradle assembleDebug --stacktrace
-      - uses: actions/upload-artifact@v4
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
         with:
           name: NEXORA-AI-debug
-          path: proj/app/build/outputs/apk/debug/*.apk
+          path: proj/**/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
